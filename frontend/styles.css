@@ -1669,6 +1669,46 @@ button.link:hover { transform: none; box-shadow: none; }
 
 .collection-progress > button { justify-self: start; }
 
+/* ---------- News retention ---------- */
+
+.retention-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.retention-form label { display: grid; gap: 6px; min-width: 180px; }
+.retention-form label.hidden { display: none; }
+.retention-form input { max-width: 140px; }
+
+.retention-message { margin: 12px 0 0; font-size: 0.9rem; font-weight: 600; }
+.retention-message.hidden { display: none; }
+.retention-message[data-kind='success'] { color: var(--success); }
+.retention-message[data-kind='error'] { color: var(--danger); }
+
+.retention-details .collection-hint { max-width: none; }
+
+.retention-runs ul {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.retention-runs li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.88rem;
+}
+
+.retention-run-when { color: var(--text); font-weight: 600; }
+.retention-run-detail { color: var(--muted); }
+
 .collection-summary {
   margin: 0;
   font-weight: 600;

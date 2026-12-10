@@ -117,6 +117,7 @@ class Article(Base):
     published_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
+        index=True,
     )
 
     collected_at: Mapped[datetime] = mapped_column(

@@ -67,6 +67,14 @@ const SOURCE_RUN_STATUS = {
   failed: { label: 'Failed', className: 'status-paused' },
 };
 
+const RETENTION_RUN_STATUS = {
+  running: { label: 'Running', className: 'status-info' },
+  succeeded: { label: 'Done', className: 'status-ok' },
+  failed: { label: 'Failed', className: 'status-paused' },
+  skipped: { label: 'Skipped', className: 'status-neutral' },
+  interrupted: { label: 'Interrupted', className: 'status-warning' },
+};
+
 const PAGE_SIZE = 12;
 const state = {
   user: null,
@@ -1746,7 +1754,155 @@ function showView(viewName) {
     tab.setAttribute('aria-pressed', String(active));
   });
   if (view === 'watchlists' && getToken()) loadWatchlists();
+  if (view === 'sources' && getToken() && isAdmin()) loadRetention();
 }
+
+// ---------- News retention (admin) ----------
+
+let retentionState = null;
+
+function formatInZone(value, timeZone, withTime = true) {
+  if (!value) return '';
+  const options = { day: 'numeric', month: 'short', year: 'numeric', timeZone };
+  if (withTime) Object.assign(options, { hour: '2-digit', minute: '2-digit' });
+  try {
+    return new Date(value).toLocaleString(undefined, options);
+  } catch {
+    return new Date(value).toLocaleString();
+  }
+}
+
+function formatDuration(ms) {
+  if (ms == null) return '';
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+function setRetentionMessage(text, kind = 'info') {
+  const el = document.getElementById('retentionMessage');
+  el.textContent = text;
+  el.dataset.kind = kind;
+  el.classList.toggle('hidden', !text);
+}
+
+function syncRetentionInputs() {
+  const custom = document.getElementById('retentionPreset').value === 'custom';
+  document.getElementById('retentionCustomLabel').classList.toggle('hidden', !custom);
+}
+
+function renderRetention(data) {
+  retentionState = data;
+  const preset = document.getElementById('retentionPreset');
+  const customInput = document.getElementById('retentionCustom');
+  const days = data.retention_days;
+  if (days == null) {
+    preset.value = 'off';
+  } else if (data.presets.includes(days)) {
+    preset.value = String(days);
+  } else {
+    preset.value = 'custom';
+    customInput.value = String(days);
+  }
+  customInput.min = String(data.min_days);
+  customInput.max = String(data.max_days);
+  syncRetentionInputs();
+
+  const status = document.getElementById('retentionStatus');
+  status.textContent = days == null ? 'Off' : `${days} day${days === 1 ? '' : 's'}`;
+  status.className = `status-pill ${days == null ? 'status-neutral' : 'status-ok'}`;
+
+  const zone = data.timezone;
+  const lines = [];
+  if (days == null) {
+    lines.push('<p class="collection-summary">Retention is off. All news is kept.</p>');
+  } else {
+    const next = `${data.next_run_at ? formatInZone(data.next_run_at, zone) : data.cleanup_time} (${zone} time)`;
+    lines.push(`<p class="collection-summary">Keeping ${days} day${days === 1 ? '' : 's'} of news. Next cleanup: ${escapeHtml(next)}.</p>`);
+    lines.push(`<p class="collection-hint">${data.expired_count.toLocaleString()} ${data.expired_count === 1 ? 'story' : 'stories'} published before ${escapeHtml(formatInZone(data.next_cutoff, zone, false))} will be removed then.${data.undated_count ? ` ${data.undated_count.toLocaleString()} stories without a publication date are always kept.` : ''}</p>`);
+  }
+  if (data.updated_at) {
+    lines.push(`<p class="collection-hint">Setting last changed ${escapeHtml(formatInZone(data.updated_at, zone))}.</p>`);
+  }
+
+  const runs = (data.recent_runs || []).slice(0, 5);
+  if (runs.length) {
+    lines.push('<div class="retention-runs"><div class="section-kicker">Recent cleanups</div><ul>');
+    runs.forEach((run) => {
+      const meta = RETENTION_RUN_STATUS[run.status] || { label: run.status, className: 'status-neutral' };
+      const parts = [];
+      if (run.status === 'succeeded' || run.status === 'failed' || run.status === 'running' || run.status === 'interrupted') {
+        parts.push(`${run.deleted_articles.toLocaleString()} deleted`);
+      }
+      if (run.duration_ms != null && run.status !== 'skipped') parts.push(formatDuration(run.duration_ms));
+      if (run.attempts > 1) parts.push(`${run.attempts} attempts`);
+      if (run.message) parts.push(run.message);
+      lines.push(`<li><span class="status-pill ${meta.className}">${meta.label}</span>
+        <span class="retention-run-when">${escapeHtml(formatInZone(run.started_at, zone))}</span>
+        <span class="retention-run-detail">${escapeHtml(parts.join(' · '))}</span></li>`);
+    });
+    lines.push('</ul></div>');
+  } else {
+    lines.push('<p class="collection-hint">No cleanup has run yet.</p>');
+  }
+  document.getElementById('retentionDetails').innerHTML = lines.join('');
+}
+
+async function loadRetention() {
+  try {
+    renderRetention(await api('/settings/retention'));
+  } catch (error) {
+    setRetentionMessage(`Could not load the retention setting: ${error.message}`, 'error');
+  }
+}
+
+function chosenRetentionDays() {
+  const preset = document.getElementById('retentionPreset').value;
+  if (preset === 'off') return { days: null };
+  if (preset !== 'custom') return { days: Number(preset) };
+  const raw = document.getElementById('retentionCustom').value.trim();
+  const min = retentionState?.min_days ?? 1;
+  const max = retentionState?.max_days ?? 365;
+  if (!/^\d+$/.test(raw) || Number(raw) < min || Number(raw) > max) {
+    return { error: `Enter a whole number of days from ${min} to ${max}.` };
+  }
+  return { days: Number(raw) };
+}
+
+async function saveRetention(event) {
+  event.preventDefault();
+  const choice = chosenRetentionDays();
+  if (choice.error) {
+    setRetentionMessage(choice.error, 'error');
+    document.getElementById('retentionCustom').focus();
+    return;
+  }
+  const button = document.getElementById('retentionSave');
+  button.disabled = true;
+  setRetentionMessage('');
+  try {
+    const data = await api('/settings/retention', {
+      method: 'PUT',
+      body: JSON.stringify({ retention_days: choice.days }),
+    });
+    renderRetention(data);
+    setRetentionMessage(
+      choice.days == null
+        ? 'Saved. Retention is off, so no news will be deleted.'
+        : 'Saved. Nothing has been deleted yet; the change applies at the next nightly cleanup.',
+      'success',
+    );
+  } catch (error) {
+    setRetentionMessage(`Could not save: ${error.message}`, 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+document.getElementById('retentionPreset').addEventListener('change', () => {
+  syncRetentionInputs();
+  setRetentionMessage('');
+  if (document.getElementById('retentionPreset').value === 'custom') document.getElementById('retentionCustom').focus();
+});
+document.getElementById('retentionForm').addEventListener('submit', saveRetention);
 
 function logout() {
   setToken(null);

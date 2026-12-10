@@ -11,11 +11,18 @@ from app.models.source import Source
 from app.models.source_collection_job import SourceCollectionJob
 from app.services.collection_run import collection_lock
 from app.services.collector import SourceCollectorService
+from app.services.retention import run_nightly_cleanup
 from app.services.watchlists import DAILY_DIGEST_HOUR, run_daily_digest, run_watchlist_pass
 
 
 logger = logging.getLogger(__name__)
 scheduler = BackgroundScheduler()
+RETENTION_JOB_ID = "news-retention-cleanup"
+
+
+def next_retention_run_at() -> datetime | None:
+    job = scheduler.get_job(RETENTION_JOB_ID) if scheduler.running else None
+    return job.next_run_time if job is not None else None
 
 
 def ensure_collection_jobs(db) -> None:
@@ -221,6 +228,20 @@ def start_collection_scheduler() -> None:
     except Exception:
         # If config is unavailable for any reason, skip scheduling health alerts
         pass
+
+    scheduler.add_job(
+        run_nightly_cleanup,
+        trigger="cron",
+        hour=settings.retention_cleanup_hour,
+        minute=settings.retention_cleanup_minute,
+        timezone=settings.news_timezone,
+        id=RETENTION_JOB_ID,
+        replace_existing=True,
+        # If the app was busy or restarting at the scheduled minute, still run within 6 hours.
+        misfire_grace_time=6 * 60 * 60,
+        coalesce=True,
+        max_instances=1,
+    )
 
     if keep_alive_url():
         scheduler.add_job(

@@ -9,6 +9,7 @@ from app.api.v1.articles import router as articles_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.health import router as health_router
 from app.api.v1.reports import router as reports_router
+from app.api.v1.settings import router as settings_router
 from app.api.v1.sources import router as sources_router
 from app.api.v1.users import router as users_router
 from app.api.v1.watchlists import router as watchlists_router
@@ -83,6 +84,11 @@ app.include_router(
 
 app.include_router(
     watchlists_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    settings_router,
     prefix="/api/v1",
 )
 

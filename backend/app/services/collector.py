@@ -35,6 +35,7 @@ from app.services.feed_text import (
     score_importance,
     split_paragraphs,
 )
+from app.services.retention import current_cutoff
 from app.services.safe_fetch import MAX_FEED_BYTES, MAX_PAGE_BYTES, open_public_url, read_limited
 from app.services.source_collection_job import SourceCollectionJobService
 from app.services.syndicated_copies import find_syndicated_copy
@@ -855,9 +856,18 @@ class SourceCollectorService:
         entries = self._count_feed_entries(root)
         skipped = entries - len(items)
         created = 0
+        # Items the nightly cleanup would delete are not stored: otherwise a story still
+        # listed in its feed would be re-collected after every cleanup and shown again.
+        retention_cutoff = current_cutoff(self.db)
+        expired = 0
         for item in items:
             link = item["link"]
             title = item["title"]
+            if retention_cutoff is not None:
+                published = self._parse_datetime(item.get("published"))
+                if published is not None and published < retention_cutoff:
+                    expired += 1
+                    continue
             # Every item is stored with a score; the read endpoints decide what to show.
             # Keeping the low scorers means the display threshold can be retuned without
             # re-collecting feeds that have already moved on.
@@ -975,8 +985,8 @@ class SourceCollectorService:
         if warning:
             logger.warning("Source %s (%s): %s", source_id, source.name, warning)
         logger.info(
-            "Source %s (%s) collected: entries=%d usable=%d created=%d",
-            source_id, source.name, entries, len(items), created,
+            "Source %s (%s) collected: entries=%d usable=%d created=%d older_than_retention=%d",
+            source_id, source.name, entries, len(items), created, expired,
         )
 
         self._upsert_job_run(source_id, "SUCCESS", articles_found=len(items), articles_created=created, error=warning)

@@ -37,6 +37,15 @@ class Settings(BaseSettings):
     render_external_url: str | None = None
     keep_alive_interval_minutes: int = 10
 
+    # Nightly news cleanup (the retention period itself is set by an admin in the app).
+    # Runs at this local time in NEWS_TIMEZONE, deleting expired stories in small batches.
+    retention_cleanup_hour: int = 2
+    retention_cleanup_minute: int = 30
+    retention_batch_size: int = 500
+    retention_batch_pause_seconds: float = 0.2
+    retention_max_attempts: int = 3
+    retention_retry_delay_seconds: int = 120
+
     # Minimum defense-relevance score (0-100) a story needs to be shown. Stories below
     # this are still collected and stored, so lowering it brings them back immediately.
     relevance_threshold: int = 30

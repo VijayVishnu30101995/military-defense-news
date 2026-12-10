@@ -209,6 +209,41 @@
               <div id="collectionProgress" class="collection-progress" aria-live="polite"></div>
             </section>
 
+            <section class="card collection-panel retention-panel" aria-labelledby="retentionTitle">
+              <div class="collection-head">
+                <div>
+                  <p class="eyebrow">Data</p>
+                  <h2 id="retentionTitle">News retention</h2>
+                  <p class="collection-hint">Stories published before the retention period are deleted automatically every night. A change takes effect at the next nightly cleanup; saving never deletes anything straight away.</p>
+                </div>
+                <div class="collection-actions">
+                  <span id="retentionStatus" class="status-pill status-neutral">Loading</span>
+                </div>
+              </div>
+              <form id="retentionForm" class="retention-form" novalidate>
+                <label>
+                  Keep news for
+                  <select id="retentionPreset">
+                    <option value="off">All news (off)</option>
+                    <option value="7">7 days</option>
+                    <option value="10">10 days</option>
+                    <option value="15">15 days</option>
+                    <option value="30">30 days</option>
+                    <option value="60">60 days</option>
+                    <option value="90">90 days</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </label>
+                <label id="retentionCustomLabel" class="hidden">
+                  Days (1&ndash;365)
+                  <input id="retentionCustom" type="number" min="1" max="365" step="1" inputmode="numeric" />
+                </label>
+                <button id="retentionSave" type="submit">Save</button>
+              </form>
+              <p id="retentionMessage" class="retention-message hidden" role="status" aria-live="polite"></p>
+              <div id="retentionDetails" class="collection-progress retention-details"></div>
+            </section>
+
             <section class="card source-management-panel">
               <div class="card-header split">
                 <div>

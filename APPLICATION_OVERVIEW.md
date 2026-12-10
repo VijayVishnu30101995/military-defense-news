@@ -63,6 +63,14 @@ admin's password is reset on the next restart. Viewer accounts are created with
 - Each watchlist shows a count of unread matches, and the **Watchlists** tab shows the total as a badge.
 - Optional email alerts: `off`, `instant` (checked every 5 minutes), or a `daily` digest at 08:00 in `NEWS_TIMEZONE`. Email needs SMTP settings. Without them, alerts appear in the app only.
 
+### News retention (admin)
+- On the **Sources** screen, the *News retention* card sets how many days of news to keep: 7, 10, 15, 30, 60 or 90 days, any whole number from 1 to 365, or off (keep everything). **It is off until an admin saves a period.**
+- Every night at 02:30 (`NEWS_TIMEZONE`) a cleanup deletes stories **published** before the start of the day N days ago, so whole days are always kept. Stories with no publication date are never deleted.
+- Saving a period deletes nothing straight away. The card shows how many stories the next cleanup will remove, and a list of recent runs (status, number deleted, duration, errors).
+- Deletion runs in batches of 500 with a short pause between them, and each batch is committed on its own. A story's category links, related-story links, brief entries and watchlist matches go with it (database cascades). Briefs dated before the cutoff that are left empty are removed too.
+- Only one cleanup can run at a time: there is a lock inside the app and a Postgres advisory lock across instances. A failed run is retried up to 3 times, and the next night carries on where it stopped. Every run is recorded in `retention_runs` and in the logs.
+- The collector doesn't store feed items that are already older than the retention period, so deleted stories don't come back.
+
 ### Source management (admin)
 - Add, edit, pause or delete feeds. Each source has a name, website, feed URL, country, region, type, language, a reliability score (0–100) and a collection frequency in minutes.
 - **Collect latest news** runs every source (or the ones you pick) in the background, with a live progress bar for each source.
@@ -168,6 +176,7 @@ All jobs run inside the API process (`services/scheduler.py`).
 | `source-collection-scheduler` | every 5 min | Collects every source that is due |
 | `watchlist-alerts` | every 5 min | Matches new stories to watchlists and sends instant emails |
 | `watchlist-daily-digest` | daily at 08:00 (`NEWS_TIMEZONE`) | Sends daily digest emails |
+| `news-retention-cleanup` | daily at 02:30 (`NEWS_TIMEZONE`) | Deletes stories older than the retention period. Does nothing while retention is off. |
 | `source-health-alerts` | every `ALERT_CHECK_INTERVAL_MINUTES` (60) | Emails a health summary when at least `ALERT_CRITICAL_THRESHOLD` (3) sources are critical |
 
 ---
@@ -186,7 +195,8 @@ All jobs run inside the API process (`services/scheduler.py`).
 | `article_relations` | Links between related stories |
 | `newsletters`, `newsletter_articles` | Daily briefs and their ordered stories |
 | `watchlists`, `watchlist_matches` | Saved topics per user, matches, seen and emailed flags |
-| `system_settings` | Key/value settings |
+| `system_settings` | Key/value settings (`news_retention_days`) |
+| `retention_runs` | One row per cleanup: status, period, cutoff, number deleted, batches, attempts, duration, error |
 
 Migrations are in `backend/alembic/versions/`.
 
@@ -224,6 +234,8 @@ health checks.
 
 **Users** (admin): `GET /users`, `POST /users`
 
+**Settings** (admin): `GET /settings/retention` (current period, next run, how many stories will be removed, recent runs), `PUT /settings/retention` with `{"retention_days": 1-365 or null}`
+
 **Service health:** `GET /health` (always available, used by the uptime pinger), `GET /ready` (also checks the database)
 
 ---
@@ -242,6 +254,9 @@ All settings are environment variables, read from `.env` at the repo root (see `
 | `RELEVANCE_THRESHOLD` | `30` | Minimum defense score a story needs to be shown |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | How long a sign-in lasts |
 | `SCHEDULER_INTERVAL_MINUTES` | `5` (`15` on Render) | How often the collection and watchlist jobs run. Each run queries the database. |
+| `RETENTION_CLEANUP_HOUR` / `RETENTION_CLEANUP_MINUTE` | `2` / `30` | Local time of the nightly cleanup |
+| `RETENTION_BATCH_SIZE` / `RETENTION_BATCH_PAUSE_SECONDS` | `500` / `0.2` | Stories deleted per batch, and the pause between batches |
+| `RETENTION_MAX_ATTEMPTS` / `RETENTION_RETRY_DELAY_SECONDS` | `3` / `120` | Retries for a failed cleanup |
 | `KEEP_ALIVE_URL` / `RENDER_EXTERNAL_URL` | none / set by Render | If either is set, the app requests its own `/health` every 10 minutes so Render's free plan doesn't put it to sleep |
 | `FRONTEND_URL` | none | Address that links in watchlist emails point to |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_USE_TLS`, `ALERT_EMAIL_FROM` | none, 587, …, true | Email for watchlist and health alerts |

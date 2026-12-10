@@ -241,7 +241,8 @@ All settings are environment variables, read from `.env` at the repo root (see `
 | `NEWS_TIMEZONE` | `Asia/Kolkata` | Time zone for brief dates, date filters and digest time |
 | `RELEVANCE_THRESHOLD` | `30` | Minimum defense score a story needs to be shown |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | How long a sign-in lasts |
-| `SCHEDULER_INTERVAL_MINUTES` | `5` | How often the collection and watchlist jobs run. Each run queries the database. |
+| `SCHEDULER_INTERVAL_MINUTES` | `5` (`15` on Render) | How often the collection and watchlist jobs run. Each run queries the database. |
+| `KEEP_ALIVE_URL` / `RENDER_EXTERNAL_URL` | none / set by Render | If either is set, the app requests its own `/health` every 10 minutes so Render's free plan doesn't put it to sleep |
 | `FRONTEND_URL` | none | Address that links in watchlist emails point to |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_USE_TLS`, `ALERT_EMAIL_FROM` | none, 587, …, true | Email for watchlist and health alerts |
 | `ALERT_CHECK_INTERVAL_MINUTES` / `ALERT_CRITICAL_THRESHOLD` | `60` / `3` | Source-health email settings |

@@ -20,5 +20,9 @@ services:
         value: Asia/Kolkata
       - key: FRONTEND_URL
         value: https://military-defense-news.pages.dev
+      # The service pings itself every 10 minutes (RENDER_EXTERNAL_URL) so the free plan
+      # never sleeps; a 15-minute job interval lets Neon's free database sleep between runs.
+      - key: SCHEDULER_INTERVAL_MINUTES
+        value: "15"
       - key: PYTHON_VERSION
         value: 3.13.0

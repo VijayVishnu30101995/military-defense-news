@@ -71,12 +71,12 @@ The backend tests pass (104 passed, 1 skipped). Checked locally:
 - The dashboard returns the same stories and categories as before.
 - Responses come back gzip-encoded.
 
-**Code changes cannot fix the sleeping or the distance.** Those need one of the hosting
-options below.
+**Code alone can't remove the distance to the database.** Sleeping is handled for free by the
+keep-alive job (option B). Option A is the paid alternative.
 
 ## Hosting options
 
-### A. Recommended: paid Render in Singapore, with Neon in Singapore
+### A. Paid: Render in Singapore, with Neon in Singapore
 
 - Render's paid plans do not sleep. The Starter plan is about $7/month; check
   [render.com/pricing](https://render.com/pricing). Starter also has more CPU than the
@@ -103,23 +103,41 @@ one:
 4. Check that `<new-url>/ready` answers in well under a second. Then delete the old
    Oregon service.
 
-### B. Keep everything free (a stopgap, not production-ready)
+### B. Keep everything free (chosen)
 
-- Move the Neon database to **US West (Oregon)** to match Render. Create a new Neon
-  project in that region and copy the data across:
+Already built on this branch:
+
+- **The app pings itself.** Render sets `RENDER_EXTERNAL_URL` on every web service.
+  When it is present, the app requests its own public `/health` every 10 minutes
+  (`keep-alive` job in `services/scheduler.py`). Render counts that as incoming
+  traffic, so the 15-minute sleep timer never runs out. `/health` doesn't touch the
+  database. The job starts again by itself after every deploy or restart. To use a
+  different address, set `KEEP_ALIVE_URL`.
+- **`render.yaml` sets `SCHEDULER_INTERVAL_MINUTES=15`.** Neon suspends after 5 idle
+  minutes, so with jobs every 15 minutes the database sleeps for most of each interval
+  instead of running around the clock. That is roughly 60–80 compute-hours a month
+  against the 100 free, plus whatever users add. Watch the Neon usage page for the
+  first month.
+- One always-on service uses about 744 of Render's 750 free hours a month. **Keep no
+  other free services in the same Render workspace**, or the hours run out and Render
+  suspends them all until the next month.
+
+You still need to do these by hand:
+
+- **Re-enable the cron-job.org pinger** for `https://military-defense-news-api.onrender.com/health`,
+  every 10 minutes, as a backup. The self-ping can only keep a running service awake.
+  If Render stops it for any other reason, the outside pinger wakes it up again.
+- **Optional, a large speed-up:** move the Neon database to **US West (Oregon)** to match
+  Render. That removes the ~0.23 s added to every query. Create a new Neon project in
+  that region and copy the data across:
   ```sh
   pg_dump "$OLD_URL" -Fc -f defense.dump
   pg_restore --no-owner -d "$NEW_URL" defense.dump
   ```
   Then put the new connection string in Render's `DATABASE_URL`.
-- Fix the pinger. In cron-job.org, check whether the job was disabled after failed runs:
-  a 50-second cold start is longer than its request timeout. Re-enable it and keep it
-  every 10 minutes.
-- Set `SCHEDULER_INTERVAL_MINUTES=15` so Neon can sleep between job runs and stay within
-  its free hours.
-- What is left: Render's 0.1 CPU, a cold start whenever the pinger misses, and a
-  monthly cap on both services. Render's 750 free hours a month are shared by every free
-  service in the workspace. One always-on service fits, but a second one does not.
+
+What remains on the free plans: Render's free instance has about 0.1 of a CPU, so pages
+are slower than on a paid instance. Both services also have monthly limits.
 
 ### C. Moving to a different provider
 

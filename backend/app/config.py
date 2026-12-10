@@ -29,6 +29,14 @@ class Settings(BaseSettings):
     # free plan suspends after 5 idle minutes, so a 5-minute tick keeps it on around the clock.
     scheduler_interval_minutes: int = 5
 
+    # Render's free plan stops a service after 15 minutes without inbound requests, and the
+    # next visitor waits ~50 s for it to start. When this is set, the app requests its own
+    # public /health on a timer so it never looks idle. Render sets RENDER_EXTERNAL_URL
+    # itself, so on Render this needs no configuration; KEEP_ALIVE_URL overrides it.
+    keep_alive_url: str | None = None
+    render_external_url: str | None = None
+    keep_alive_interval_minutes: int = 10
+
     # Minimum defense-relevance score (0-100) a story needs to be shown. Stories below
     # this are still collected and stored, so lowering it brings them back immediately.
     relevance_threshold: int = 30

@@ -2697,6 +2697,8 @@ button.icon-btn {
 .login-error { display: flex; align-items: center; gap: 0.5rem; padding: 0.6rem 0.85rem; border-radius: 4px; background: rgba(220,38,38,0.12); border: 1px solid rgba(220,38,38,0.4); color: #f87171; font-size: 0.82rem; letter-spacing: 0.02em; margin-bottom: 0.25rem; }
 .login-error::before { content: '⚠'; font-size: 0.9rem; flex-shrink: 0; }
 .login-error.hidden { display: none; }
+.login-error.login-notice { background: rgba(59,130,246,0.12); border-color: rgba(59,130,246,0.4); color: #3b82f6; }
+.login-error.login-notice::before { content: '⏳'; }
 @keyframes shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-6px)} 40%{transform:translateX(6px)} 60%{transform:translateX(-4px)} 80%{transform:translateX(4px)} }
 .shake { animation: shake 0.4s ease; }
 

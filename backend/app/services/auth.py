@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.jwt import create_access_token
-from app.core.security import verify_password
+from app.core.security import verify_and_update_password
 from app.models.user import User
 from app.schemas.auth import TokenResponse
 
@@ -23,8 +23,12 @@ def authenticate_user(
     if not user.is_active:
         return None
 
-    if not verify_password(password, user.password_hash):
+    valid, new_hash = verify_and_update_password(password, user.password_hash)
+    if not valid:
         return None
+    if new_hash is not None:
+        # Saved by login_user's commit; moves the account to the current, cheaper settings.
+        user.password_hash = new_hash
 
     return user
 

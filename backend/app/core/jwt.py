@@ -6,7 +6,6 @@ from app.config import settings
 
 
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60
 
 
 def create_access_token(
@@ -16,7 +15,7 @@ def create_access_token(
     now = datetime.now(timezone.utc)
 
     if expires_delta is None:
-        expires_delta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+        expires_delta = timedelta(minutes=settings.access_token_expire_minutes)
 
     expire = now + expires_delta
 

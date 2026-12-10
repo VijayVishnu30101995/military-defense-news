@@ -203,7 +203,9 @@ async function api(path, options = {}) {
     } catch {
       // Not JSON; show the raw text.
     }
-    throw new Error(message || 'Request failed');
+    const error = new Error(message || 'Request failed');
+    error.status = response.status;
+    throw error;
   }
 
   const contentType = response.headers.get('content-type') || '';
@@ -1037,10 +1039,33 @@ async function loadDashboard() {
   }
 }
 
+// The backend's address without /api/v1; /health lives at its root and needs no sign-in.
+const API_ORIGIN = API_BASE.replace(/\/api\/v1\/?$/, '');
+
+// A host that sleeps when idle takes up to a minute to answer its first request. Asking
+// as soon as the page opens lets it wake while the reader is still typing.
+function wakeBackend() {
+  fetch(`${API_ORIGIN}/health`, { cache: 'no-store' }).catch(() => {});
+}
+
+function showLoginMessage(text, kind = 'error') {
+  const el = document.getElementById('loginError');
+  el.textContent = text;
+  el.classList.toggle('login-notice', kind === 'notice');
+  el.classList.remove('hidden');
+}
+
 async function login(event) {
   event.preventDefault();
   const email = emailInput.value.trim();
   const password = passwordInput.value;
+  const submitButton = loginForm.querySelector('button[type="submit"]');
+  if (submitButton.disabled) return;
+  submitButton.disabled = true;
+  document.getElementById('loginError').classList.add('hidden');
+  const slowNotice = setTimeout(() => {
+    showLoginMessage('Starting the server. After a quiet period this can take up to a minute.', 'notice');
+  }, 4000);
 
   try {
     const result = await api('/auth/login', {
@@ -1051,14 +1076,21 @@ async function login(event) {
 
     setToken(result.access_token);
   } catch (error) {
-    const el = document.getElementById('loginError');
-    el.textContent = 'Invalid email or password. Please try again.';
-    el.classList.remove('hidden');
-    loginForm.classList.add('shake');
-    loginForm.addEventListener('animationend', () => loginForm.classList.remove('shake'), { once: true });
+    if (error.status === 401) {
+      showLoginMessage('Invalid email or password. Please try again.');
+      loginForm.classList.add('shake');
+      loginForm.addEventListener('animationend', () => loginForm.classList.remove('shake'), { once: true });
+    } else {
+      // A network failure or a 5xx while the server starts: the password may be fine.
+      showLoginMessage('Could not reach the server. Please try again in a moment.');
+    }
     return;
+  } finally {
+    clearTimeout(slowNotice);
+    submitButton.disabled = false;
   }
 
+  document.getElementById('loginError').classList.add('hidden');
   await startSession();
 }
 
@@ -2450,6 +2482,7 @@ if (getToken()) {
   startSession();
 } else {
   authCard.classList.remove('hidden');
+  wakeBackend();
 }
 
 // Refresh helper used by the periodic timer and can be invoked manually

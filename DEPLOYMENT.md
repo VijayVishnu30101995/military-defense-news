@@ -5,6 +5,8 @@ Live links and the services this project runs on. For setup steps, see the
 strings are stored here — only Render and Neon have those, as private
 environment variables.
 
+Slow responses, sleeping, and options for upgrading or moving: see `HOSTING_PERFORMANCE.md`.
+
 ## Live links
 
 | | |

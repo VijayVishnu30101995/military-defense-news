@@ -240,6 +240,8 @@ All settings are environment variables, read from `.env` at the repo root (see `
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@defensebrief.com` / none | Admin account created or reset on startup |
 | `NEWS_TIMEZONE` | `Asia/Kolkata` | Time zone for brief dates, date filters and digest time |
 | `RELEVANCE_THRESHOLD` | `30` | Minimum defense score a story needs to be shown |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | How long a sign-in lasts |
+| `SCHEDULER_INTERVAL_MINUTES` | `5` | How often the collection and watchlist jobs run. Each run queries the database. |
 | `FRONTEND_URL` | none | Address that links in watchlist emails point to |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_USE_TLS`, `ALERT_EMAIL_FROM` | none, 587, …, true | Email for watchlist and health alerts |
 | `ALERT_CHECK_INTERVAL_MINUTES` / `ALERT_CRITICAL_THRESHOLD` | `60` / `3` | Source-health email settings |

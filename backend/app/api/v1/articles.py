@@ -167,8 +167,8 @@ def get_dashboard(db: Session = Depends(get_db)) -> dict:
             "categories": category_count,
         },
         "source_count": source_count,
-        "top_developments": [_serialize_article(db, article) for article in top_developments],
-        "latest_news": [_serialize_article(db, article) for article in latest_news],
+        "top_developments": _serialize_articles(db, top_developments),
+        "latest_news": _serialize_articles(db, latest_news),
         "newsletter": newsletter_payload,
     }
 
@@ -417,7 +417,7 @@ def get_related_articles(article_id: int, limit: int = 4, db: Session = Depends(
     if db.query(Article.id).filter(Article.id == article_id).first() is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Article not found")
     limit = max(1, min(limit, 12))
-    return [_serialize_article(db, article) for article in _related_articles(db, {article_id}, limit)]
+    return _serialize_articles(db, _related_articles(db, {article_id}, limit))
 
 
 @router.delete("/articles", dependencies=[Depends(require_admin)])
@@ -453,7 +453,7 @@ def get_newsletter(newsletter_id: int, db: Session = Depends(get_db)) -> dict:
         "status": newsletter.status,
         "generated_at": newsletter.generated_at.isoformat() if newsletter.generated_at else None,
         "published_at": newsletter.published_at.isoformat() if newsletter.published_at else None,
-        "articles": [_serialize_article(db, article) for article in article_rows],
+        "articles": _serialize_articles(db, article_rows),
     }
 
 

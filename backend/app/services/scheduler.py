@@ -115,11 +115,10 @@ def start_collection_scheduler() -> None:
     if scheduler.running:
         return
 
-    # Collection runner: every 5 minutes
     scheduler.add_job(
         run_due_collection_jobs,
         trigger="interval",
-        minutes=5,
+        minutes=settings.scheduler_interval_minutes,
         id="source-collection-scheduler",
         replace_existing=True,
     )
@@ -127,7 +126,7 @@ def start_collection_scheduler() -> None:
     scheduler.add_job(
         run_watchlist_alerts,
         trigger="interval",
-        minutes=5,
+        minutes=settings.scheduler_interval_minutes,
         id="watchlist-alerts",
         replace_existing=True,
     )

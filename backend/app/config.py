@@ -21,6 +21,14 @@ class Settings(BaseSettings):
 
     news_timezone: str = "Asia/Kolkata"
 
+    # How long a sign-in lasts before the reader has to log in again.
+    access_token_expire_minutes: int = 60
+
+    # How often the background jobs look for due sources and new watchlist matches. Each
+    # tick queries the database, which keeps a scale-to-zero database (Neon) awake: Neon's
+    # free plan suspends after 5 idle minutes, so a 5-minute tick keeps it on around the clock.
+    scheduler_interval_minutes: int = 5
+
     # Minimum defense-relevance score (0-100) a story needs to be shown. Stories below
     # this are still collected and stored, so lowering it brings them back immediately.
     relevance_threshold: int = 30

@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.core.security import hash_password, verify_password
+from app.core.security import hash_password, verify_and_update_password
 from app.models.category import Category
 from app.models.country import Country
 from app.models.region import Region
@@ -183,19 +183,21 @@ DEFAULT_SOURCES = [
 
 
 def ensure_reference_data(db: Session) -> None:
+    # One query per table rather than per row: this runs on every startup, and each
+    # round trip to a remote database adds to how long the app takes to come up.
+    existing_countries = {name for (name,) in db.query(Country.name)}
     for name, code in DEFAULT_COUNTRIES:
-        existing = db.query(Country).filter(Country.name == name).first()
-        if existing is None:
+        if name not in existing_countries:
             db.add(Country(name=name, code=code, is_active=True))
 
+    existing_regions = {name for (name,) in db.query(Region.name)}
     for name in DEFAULT_REGIONS:
-        existing = db.query(Region).filter(Region.name == name).first()
-        if existing is None:
+        if name not in existing_regions:
             db.add(Region(name=name, is_active=True))
 
+    existing_categories = {name for (name,) in db.query(Category.name)}
     for name, slug, description in DEFAULT_CATEGORIES:
-        existing = db.query(Category).filter(Category.name == name).first()
-        if existing is None:
+        if name not in existing_categories:
             db.add(Category(name=name, slug=slug, description=description, is_active=True))
 
     db.flush()
@@ -209,6 +211,7 @@ def ensure_reference_data(db: Session) -> None:
         for region in db.query(Region).all()
     }
 
+    existing_sources = {name for (name,) in db.query(Source.name)}
     for (
         name,
         website_url,
@@ -220,8 +223,7 @@ def ensure_reference_data(db: Session) -> None:
         reliability_score,
         collection_frequency,
     ) in DEFAULT_SOURCES:
-        existing = db.query(Source).filter(Source.name == name).first()
-        if existing is None:
+        if name not in existing_sources:
             db.add(
                 Source(
                     name=name,
@@ -258,5 +260,9 @@ def ensure_admin_user(db: Session) -> None:
                 is_active=True,
             )
         )
-    elif not verify_password(settings.admin_password, admin.password_hash):
-        admin.password_hash = hash_password(settings.admin_password)
+    else:
+        valid, new_hash = verify_and_update_password(settings.admin_password, admin.password_hash)
+        if not valid:
+            admin.password_hash = hash_password(settings.admin_password)
+        elif new_hash is not None:
+            admin.password_hash = new_hash

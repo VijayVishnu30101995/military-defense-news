@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy import text
 
 from app.api.v1.articles import router as articles_router
@@ -45,6 +46,8 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],
 )
+# Story lists carry each story's text, so compressing them cuts the transfer several-fold.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 app.include_router(

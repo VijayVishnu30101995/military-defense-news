@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, timezone
+from urllib import request
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy import func
@@ -111,6 +112,28 @@ def run_watchlist_daily_digest() -> None:
             logger.exception("Watchlist daily digest failed")
 
 
+def keep_alive_url() -> str | None:
+    base = settings.keep_alive_url or settings.render_external_url
+    return f"{base.rstrip('/')}/health" if base else None
+
+
+def ping_self() -> None:
+    """Request this app's own public /health, so a host that sleeps when idle sees traffic.
+
+    /health does not touch the database, so this keeps the web service up without keeping
+    a scale-to-zero database awake.
+    """
+    url = keep_alive_url()
+    if not url:
+        return
+    try:
+        req = request.Request(url, headers={"User-Agent": "defense-brief-keep-alive"})
+        with request.urlopen(req, timeout=30) as response:
+            response.read(256)
+    except Exception as exc:
+        logger.warning("Keep-alive request to %s failed: %s", url, exc)
+
+
 def start_collection_scheduler() -> None:
     if scheduler.running:
         return
@@ -198,6 +221,15 @@ def start_collection_scheduler() -> None:
     except Exception:
         # If config is unavailable for any reason, skip scheduling health alerts
         pass
+
+    if keep_alive_url():
+        scheduler.add_job(
+            ping_self,
+            trigger="interval",
+            minutes=settings.keep_alive_interval_minutes,
+            id="keep-alive",
+            replace_existing=True,
+        )
 
     scheduler.start()
 

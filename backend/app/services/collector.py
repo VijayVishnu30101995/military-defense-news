@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 from googlenewsdecoder import gnewsdecoder
 from sqlalchemy import and_, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.config import settings
 from app.core.content_filters import score_defense_relevance
@@ -504,8 +504,11 @@ class SourceCollectorService:
             return 0
 
         # Only stories with their own photo lend one, so a borrowed photo is never passed on.
+        # Only the columns matching needs: a full row carries the story's text, and this
+        # runs after every source's collection.
         donors = (
             self.db.query(Article)
+            .options(load_only(Article.id, Article.source_id, Article.title, Article.image_url, Article.published_at))
             .filter(Article.image_url.isnot(None))
             .filter(Article.image_credit.is_(None))
             .filter(Article.published_at >= now - IMAGE_BORROW_LOOKBACK - IMAGE_BORROW_WINDOW)

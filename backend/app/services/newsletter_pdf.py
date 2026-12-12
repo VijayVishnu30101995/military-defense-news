@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import functools
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -33,6 +35,7 @@ from reportlab.platypus import (
 )
 from reportlab.platypus.tableofcontents import TableOfContents
 
+from app.services.memory import release_memory
 from app.services.safe_fetch import MAX_IMAGE_BYTES, open_public_url, read_limited
 
 INK = colors.HexColor("#14170f")
@@ -55,6 +58,13 @@ BOTTOM_MARGIN = 20 * mm
 IMAGE_TIMEOUT_SECONDS = 6
 IMAGE_MAX_PIXELS = 1400
 IMAGE_MIN_PIXELS = 480
+# A decoded image takes width x height x 3-4 bytes: a 24-megapixel photo is ~95 MB, and the
+# host has 512 MB in all. JPEGs are decoded at reduced scale (see _fetch_image); anything
+# still larger than this after that (a huge PNG, say) is skipped rather than decoded.
+IMAGE_MAX_DECODED_PIXELS = 12_000_000
+IMAGE_FETCH_WORKERS = 3
+# One PDF at a time: two concurrent builds would double the peak above.
+_pdf_build_lock = threading.Lock()
 
 BRAND = "DEFENSE BRIEF"
 TAGLINE = "DAILY DEFENSE & SECURITY INTELLIGENCE REPORT"
@@ -153,9 +163,15 @@ def _fetch_image(url: str | None, aspect: float) -> bytes | None:
 
     try:
         image = PILImage.open(BytesIO(data))
+        # JPEG only: decode at the smallest 1/2, 1/4 or 1/8 scale that still covers the
+        # final crop, so a 6000x4000 photo is decoded as 1500x1000 instead of in full.
+        image.draft("RGB", (IMAGE_MAX_PIXELS, int(IMAGE_MAX_PIXELS / aspect)))
+        if image.width * image.height > IMAGE_MAX_DECODED_PIXELS:
+            return None
         image.load()
     except Exception:
         return None
+    del data
 
     width, height = image.size
     # Feed thumbnails (e.g. BBC's 240px images) look blurry when stretched to full page width.
@@ -186,7 +202,7 @@ def _image_aspect(article: PdfArticle) -> float:
 
 
 def _prefetch_images(articles: list[PdfArticle]) -> dict[int, bytes | None]:
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=IMAGE_FETCH_WORKERS) as pool:
         futures = {
             article.position: pool.submit(_fetch_image, article.image_url, _image_aspect(article))
             for article in articles
@@ -683,6 +699,18 @@ def _references_section(newsletter: PdfNewsletter, styles: dict[str, ParagraphSt
 # ------------------------------------------------------------------------ build
 
 
+def _one_build_at_a_time(build):
+    @functools.wraps(build)
+    def wrapper(*args, **kwargs):
+        with _pdf_build_lock:
+            try:
+                return build(*args, **kwargs)
+            finally:
+                release_memory()
+    return wrapper
+
+
+@_one_build_at_a_time
 def build_newsletter_pdf(newsletter: PdfNewsletter) -> bytes:
     styles = _styles()
     images = _prefetch_images(newsletter.articles)
@@ -948,7 +976,7 @@ def _report_article(
 def _prefetch_report_images(report: PdfReport) -> dict[int, bytes | None]:
     if not report.options.include_images:
         return {}
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=IMAGE_FETCH_WORKERS) as pool:
         futures = {
             article.position: pool.submit(_fetch_image, article.image_url, REPORT_IMAGE_ASPECT)
             for article in report.articles
@@ -957,6 +985,7 @@ def _prefetch_report_images(report: PdfReport) -> dict[int, bytes | None]:
         return {position: future.result() for position, future in futures.items()}
 
 
+@_one_build_at_a_time
 def build_report_pdf(report: PdfReport) -> bytes:
     styles = _report_styles()
     images = _prefetch_report_images(report)

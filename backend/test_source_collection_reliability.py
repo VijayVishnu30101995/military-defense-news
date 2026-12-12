@@ -416,3 +416,55 @@ def test_syndicated_photos_search_each_shown_story_once(monkeypatch) -> None:
         db.delete(wire)
         db.commit()
         db.close()
+
+
+def test_photo_searches_retry_after_six_hours_and_skip_failed_searches(monkeypatch) -> None:
+    import app.services.collector as collector_module
+    from app.models.article import Article
+    from app.services.syndicated_copies import SyndicatedCopy, SyndicatedSearchFailed
+
+    db = SessionLocal()
+    wire = _make_source(db, "Wire Retrying Photos")
+    now = datetime.now(timezone.utc)
+    searched = []
+
+    def fake_find(collector, title, publisher_host, want_image, want_text):
+        searched.append(title)
+        if "throttled" in title:
+            raise SyndicatedSearchFailed("HTTP Error 429")
+        return SyndicatedCopy("https://img.example.com/late-copy.jpg", "Yahoo News") if "late" in title else None
+
+    monkeypatch.setattr(collector_module, "find_syndicated_copy", fake_find)
+
+    def article(title, looked_hours_ago=None):
+        row = Article(
+            source_id=wire.id, title=title, normalized_title=ArticleRepository.normalize_title(title),
+            original_url=f"https://example.com/{uuid4().hex}", relevance_score=80,
+            published_at=now - timedelta(hours=12),
+            image_lookup_at=None if looked_hours_ago is None else now - timedelta(hours=looked_hours_ago),
+        )
+        db.add(row)
+        return row
+
+    try:
+        # Searched 7 hours ago, when no copy had a photo yet; one has appeared since.
+        late = article("Copy with a photo appeared late", looked_hours_ago=7)
+        recent = article("Searched an hour ago without luck", looked_hours_ago=1)
+        throttled = article("Search throttled by Google for this story")
+        db.commit()
+
+        service = SourceCollectorService(db)
+        assert service.borrow_from_syndicated_copies(wire) == 1
+        for row in (late, recent, throttled):
+            db.refresh(row)
+
+        assert sorted(searched) == ["Copy with a photo appeared late", "Search throttled by Google for this story"]
+        assert late.image_url == "https://img.example.com/late-copy.jpg"
+        # A failed search learned nothing, so the story stays unmarked for the next run.
+        assert throttled.image_lookup_at is None
+        assert recent.image_lookup_at < now - timedelta(minutes=30)
+    finally:
+        db.rollback()
+        db.delete(wire)
+        db.commit()
+        db.close()

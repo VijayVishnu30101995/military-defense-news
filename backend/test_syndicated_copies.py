@@ -1,3 +1,4 @@
+import pytest
 from app.database import SessionLocal
 from app.services.collector import SourceCollectorService
 
@@ -153,3 +154,77 @@ def test_translated_copies_are_not_used_for_text(monkeypatch) -> None:
     found, _, _ = _lookup(monkeypatch, feed, pages, want_image=False, want_text=True)
 
     assert found.text_credit == "CNA"
+
+
+def test_search_failure_is_reported_not_treated_as_no_copies(monkeypatch) -> None:
+    import app.services.syndicated_copies as module
+
+    def failing_open(req, timeout=None):
+        raise OSError("HTTP Error 503: Service Unavailable")
+
+    monkeypatch.setattr(module, "open_public_url", failing_open)
+    with pytest.raises(module.SyndicatedSearchFailed):
+        module.find_syndicated_copy(SourceCollectorService(SessionLocal()), TITLE, "www.reuters.com")
+
+
+def test_dead_copies_do_not_use_up_the_three_tries(monkeypatch) -> None:
+    # Outlets that time out or refuse return no page; the photo two dead sites further on
+    # is still reached.
+    outlets = [f"https://dead{i}.example" for i in range(3)] + ["https://alive.example"]
+    feed = _search_feed(*[(TITLE, f"Outlet {i}", url) for i, url in enumerate(outlets)])
+    pages = {"https://alive.example": _page("https://alive.example/valkyrie.jpg")}
+
+    found, fetched, _ = _lookup(monkeypatch, feed, pages)
+
+    assert found.image_url == "https://alive.example/valkyrie.jpg"
+    assert fetched == outlets
+
+
+def test_page_fetches_are_capped_even_when_every_site_is_dead(monkeypatch) -> None:
+    import app.services.syndicated_copies as module
+
+    outlets = [f"https://dead{i}.example" for i in range(10)]
+    feed = _search_feed(*[(TITLE, f"Outlet {i}", url) for i, url in enumerate(outlets)])
+
+    found, fetched, _ = _lookup(monkeypatch, feed, {})
+
+    assert found is None
+    assert fetched == outlets[: module.MAX_FETCHES]
+
+
+def test_each_outlet_is_tried_once_and_sites_given_up_on_are_skipped(monkeypatch) -> None:
+    import app.services.syndicated_copies as module
+
+    feed = _search_feed(
+        (TITLE, "Slow Paper", "https://slow.example"),
+        (TITLE, "Twice Listed", "https://twice.example"),
+        (TITLE, "Twice Listed", "https://twice.example"),
+        (TITLE, "McClatchy", "https://www.sacbee.com"),
+        (TITLE, "Yahoo", "https://sg.news.yahoo.com"),
+    )
+    pages = {"https://sg.news.yahoo.com": _page("https://s.yimg.com/valkyrie.jpg")}
+    service = SourceCollectorService(SessionLocal())
+    service._slow_hosts.add("slow.example")
+    fetched = []
+    monkeypatch.setattr(module, "open_public_url", lambda req, timeout=None: _Response(feed))
+    monkeypatch.setattr(service, "_fetch_article_html", lambda link, url=None: fetched.append(url) or pages.get(url))
+
+    found = module.find_syndicated_copy(service, TITLE, "www.reuters.com")
+
+    assert found.image_url == "https://s.yimg.com/valkyrie.jpg"
+    assert fetched == ["https://twice.example", "https://sg.news.yahoo.com"]
+
+
+def test_a_page_that_times_out_marks_its_site_as_slow(monkeypatch) -> None:
+    import app.services.collector as collector_module
+    from urllib.error import URLError
+
+    def timing_out(req, timeout=None):
+        raise URLError(TimeoutError("The read operation timed out"))
+
+    monkeypatch.setattr(collector_module, "open_public_url", timing_out)
+    service = SourceCollectorService(SessionLocal())
+
+    assert service._fetch_article_html("https://paper.example/story", "https://paper.example") is None
+    assert service._gave_up_on("paper.example")
+    assert not service._gave_up_on("other.example")

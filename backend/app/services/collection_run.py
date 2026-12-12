@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from app.database import SessionLocal
 from app.models.source import Source
 from app.services.collector import SourceCollectorService
+from app.services.memory import release_memory
 
 
 logger = logging.getLogger(__name__)
@@ -126,6 +127,7 @@ def _run(run: CollectionRun) -> None:
     finally:
         with _state_lock:
             run.finished_at = datetime.now(timezone.utc)
+        release_memory()
 
 
 def _collect_one(progress: SourceProgress) -> None:

@@ -24,5 +24,9 @@ services:
       # never sleeps; a 15-minute job interval lets Neon's free database sleep between runs.
       - key: SCHEDULER_INTERVAL_MINUTES
         value: "15"
+      # glibc gives each thread its own memory pool by default (up to 8 per CPU), which
+      # inflates memory use of the threaded collector and PDF image fetches.
+      - key: MALLOC_ARENA_MAX
+        value: "2"
       - key: PYTHON_VERSION
         value: 3.13.0

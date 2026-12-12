@@ -38,7 +38,7 @@ from app.services.feed_text import (
 from app.services.retention import current_cutoff
 from app.services.safe_fetch import MAX_FEED_BYTES, MAX_PAGE_BYTES, open_public_url, read_limited
 from app.services.source_collection_job import SourceCollectionJobService
-from app.services.syndicated_copies import find_syndicated_copy
+from app.services.syndicated_copies import SyndicatedSearchFailed, find_syndicated_copy
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +77,9 @@ IMAGE_BORROW_LOOKBACK = timedelta(days=3)
 SYNDICATED_COPY_MAX_STORIES = 20
 SYNDICATED_COPY_WORKERS = 4
 SYNDICATED_COPY_BUDGET_SECONDS = 150
+# Wire copies keep appearing for hours after a story breaks, so a story whose search found
+# no photo is searched again after this long, for as long as it is inside the lookback.
+SYNDICATED_COPY_RETRY_AFTER = timedelta(hours=6)
 # Stories stored before their page text was read: how many to fill in per run, and how far back.
 ARTICLE_TEXT_BACKFILL_MAX_STORIES = 25
 ARTICLE_TEXT_BACKFILL_LOOKBACK = timedelta(days=7)
@@ -188,6 +191,10 @@ class SourceCollectorService:
         # Their remaining stories skip the page fetch, and for Google News links the
         # slow decode before it, since the answer won't change mid-run.
         self._blocked_hosts: set[str] = set()
+        # Sites whose pages timed out during this collection. Some (a group of US local
+        # papers that republish Reuters) never answer bots, and each try costs the full
+        # timeout, so lookups among other outlets' copies skip them for the rest of the run.
+        self._slow_hosts: set[str] = set()
 
     @staticmethod
     def _safe_text(element) -> str | None:
@@ -434,9 +441,15 @@ class SourceCollectorService:
                 logger.warning("%s refused article page %s (HTTP %s); skipping its other pages this run",
                                urlparse(article_url).hostname, article_url, exc.code)
                 return None
+            if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+                self._slow_hosts |= {urlparse(article_url).hostname, urlparse(publisher_url or "").hostname} - {None, ""}
             # Non-fatal: the story is still stored, just without the page's own image.
             logger.warning("Could not fetch article page %s: %s", article_url, exc)
             return None
+
+    def _gave_up_on(self, host: str | None) -> bool:
+        """Whether a site refused or timed out on an earlier page fetch this run."""
+        return bool(host) and (host in self._blocked_hosts or host in self._slow_hosts)
 
     def _best_article_image(self, article_url: str, item: dict, source: Source, html: str | None = None) -> str | None:
         """Pick the image shown for a story: the article's own lead image first.
@@ -606,9 +619,10 @@ class SourceCollectorService:
         left unmarked and tried on the next run. Returns how many stories received something.
         """
         now = datetime.now(timezone.utc)
+        retry_before = now - SYNDICATED_COPY_RETRY_AFTER
         needs_photo = and_(
             Article.image_url.is_(None),
-            Article.image_lookup_at.is_(None),
+            or_(Article.image_lookup_at.is_(None), Article.image_lookup_at < retry_before),
             Article.published_at >= now - IMAGE_BORROW_LOOKBACK,
         )
         needs_text = and_(
@@ -622,7 +636,8 @@ class SourceCollectorService:
             .filter(or_(needs_photo, needs_text) if self._site_refuses(source) else needs_photo)
             # Only stories that will be shown are worth the search.
             .filter(Article.relevance_score >= settings.relevance_threshold)
-            .order_by(Article.published_at.desc())
+            # Never-searched stories first, so retries don't crowd out new ones.
+            .order_by(Article.image_lookup_at.isnot(None), Article.published_at.desc())
             .limit(SYNDICATED_COPY_MAX_STORIES)
             .all()
         )
@@ -632,7 +647,8 @@ class SourceCollectorService:
         refused = self._site_refuses(source)
         wants = {
             article.id: (
-                article.image_url is None and article.image_lookup_at is None
+                article.image_url is None
+                and (article.image_lookup_at is None or article.image_lookup_at < retry_before)
                 and article.published_at >= now - IMAGE_BORROW_LOOKBACK,
                 refused and article.content_excerpt is None and article.text_lookup_at is None,
             )
@@ -649,15 +665,19 @@ class SourceCollectorService:
             for future in as_completed(futures, timeout=SYNDICATED_COPY_BUDGET_SECONDS):
                 article = futures[future]
                 want_image, want_text = wants[article.id]
+                try:
+                    found = future.result()
+                except SyndicatedSearchFailed:
+                    # The search itself failed (Google throttles servers now and then), so
+                    # nothing was learned about the story: leave it to the next run.
+                    continue
+                except Exception:
+                    logger.exception("Syndicated copy lookup crashed for article %s", article.id)
+                    found = None
                 if want_image:
                     article.image_lookup_at = now
                 if want_text:
                     article.text_lookup_at = now
-                try:
-                    found = future.result()
-                except Exception:
-                    logger.exception("Syndicated copy lookup crashed for article %s", article.id)
-                    continue
                 if found is None:
                     continue
                 if want_image and found.image_url:

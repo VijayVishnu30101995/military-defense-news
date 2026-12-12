@@ -525,11 +525,15 @@ newsletterPanel.addEventListener('click', (event) => {
 function renderFilterSelects() {
   const fill = (select, items, label) => {
     if (!select) return;
+    // Rebuilding the options would reset the choice to "All", and this runs again after
+    // an admin edits a source, so keep whatever was chosen if it is still listed.
+    const chosen = select.value;
     const options = [`<option value="">${label}</option>`];
     items.forEach((item) => {
       options.push(`<option value="${item.id}">${escapeHtml(item.name)}</option>`);
     });
     select.innerHTML = options.join('');
+    if (items.some((item) => String(item.id) === chosen)) select.value = chosen;
   };
 
   fill(categoryFilter, state.categories, 'All categories');

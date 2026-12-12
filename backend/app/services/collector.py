@@ -47,11 +47,11 @@ logger = logging.getLogger(__name__)
 JUNK_IMAGE_PATTERN = re.compile(
     r"(?:1x1|\bpixel\b|spacer|blank\.|transparent\.|\bdot\.|beacon|track(?:ing)?[-_./]|"
     r"\blogo\b|wordmark|favicon|avatar|gravatar|profile[-_]pic|\bbadge\b|\bicon\b|"
-    r"placeholder|substitute\.(?:png|jpe?g|gif|webp)|/watermark/|default[-_](?:image|thumb)|feedburner|doubleclick|googlesyndication)",
+    r"placeholder|substitute\.(?:png|jpe?g|gif|webp)|/watermark/|/emoji/|default[-_](?:image|thumb)|feedburner|doubleclick|googlesyndication)",
     re.IGNORECASE,
 )
-# Dimensions advertised in the URL itself, e.g. .../photo-320x180.jpg or ?w=120&h=90
-_URL_DIMENSIONS = re.compile(r"(?:[-_/](\d{2,4})x(\d{2,4})[._-])|(?:[?&](?:w|width)=(\d{2,4}))", re.IGNORECASE)
+# Dimensions advertised in the URL itself, e.g. .../photo-320x180.jpg, .../72x72/a.png or ?w=120&h=90
+_URL_DIMENSIONS = re.compile(r"(?:[-_/](\d{2,4})x(\d{2,4})[._/-])|(?:[?&](?:w|width)=(\d{2,4}))", re.IGNORECASE)
 IMAGE_MIN_EDGE = 320
 # news.google.com item links are redirects; the decoder makes network calls with no timeout
 # of its own, so each decode runs in a worker thread that the collector can give up on.
@@ -290,20 +290,23 @@ class SourceCollectorService:
             if elem.tag.endswith("thumbnail") and elem.attrib.get("url"):
                 candidates.append(elem.attrib["url"])
 
-        combined_html = "".join([
-            entry.findtext('description') or '',
-            entry.findtext('summary') or '',
-            entry.findtext('content') or '',
-        ])
-        img_match = re.search(r'<img[^>]+src=["\']([^"\']+)', combined_html, flags=re.IGNORECASE)
-        if img_match:
-            candidates.append(img_match.group(1))
-
         for candidate in candidates:
             usable = SourceCollectorService._usable_image_url(candidate, fallback_base_url)
             if usable:
                 return usable
-        return None
+
+        # WordPress feeds (USNI News) carry the story's photos only in content:encoded, the
+        # full article HTML; reading just the description left those stories photo-less.
+        combined_html = "".join([
+            entry.findtext('description') or '',
+            entry.findtext('summary') or '',
+            entry.findtext('content') or '',
+            entry.findtext(f'{{{CONTENT_NS}}}encoded') or '',
+            entry.findtext(f'{{{ATOM_NS}}}content') or '',
+        ])
+        # Every <img> is screened (tiny sizes, icons, site furniture), not just the first:
+        # article HTML often opens with an avatar or a tracking pixel.
+        return SourceCollectorService._extract_image_from_html(combined_html, fallback_base_url, include_inline=True)
 
     @staticmethod
     def _usable_image_url(candidate: str | None, fallback_base_url: str | None = None) -> str | None:

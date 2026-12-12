@@ -135,8 +135,10 @@ function placeholderHtml(categories, className = '') {
 
 function imageHtml(url, categories, className = '') {
   if (!url) return placeholderHtml(categories, className);
+  // Photos are loaded straight from each news site, and some (Defence.pk) refuse image
+  // requests that name another site as the referrer, so send none.
   return `<img class="${className}" src="${escapeHtml(url)}" alt="" loading="lazy" decoding="async"
-    data-placeholder="${escapeHtml(JSON.stringify(categories || []))}">`;
+    referrerpolicy="no-referrer" data-placeholder="${escapeHtml(JSON.stringify(categories || []))}">`;
 }
 
 // A picture that fails to load is replaced by the same labelled tile. It must never be

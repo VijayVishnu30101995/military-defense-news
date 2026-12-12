@@ -247,3 +247,59 @@ def test_image_urls_from_page_metadata_are_html_decoded() -> None:
     html = '<meta property="og:image" content="https://cdn.example.com/a.jpg?width=1200&amp;auth=abc">'
 
     assert SourceCollectorService._extract_image_from_html(html) == "https://cdn.example.com/a.jpg?width=1200&auth=abc"
+
+
+def _feed_item(xml: str):
+    from xml.etree import ElementTree
+
+    root = ElementTree.fromstring(
+        '<rss xmlns:content="http://purl.org/rss/1.0/modules/content/" '
+        'xmlns:atom="http://www.w3.org/2005/Atom"><channel>' + xml + "</channel></rss>"
+    )
+    return root.find("channel/item") if root.find("channel/item") is not None else root.find("channel/{http://www.w3.org/2005/Atom}entry")
+
+
+def test_feed_image_is_read_from_content_encoded() -> None:
+    # USNI News: no image in the description or media tags, only in the article HTML.
+    item = _feed_item(
+        "<item><title>t</title><description>Short summary.</description>"
+        "<content:encoded><![CDATA[<p><img src='https://news.usni.org/wp-content/uploads/2026/12/ship-scaled.jpg' "
+        "width='2560' height='1440' /></p><p>Body</p>]]></content:encoded></item>"
+    )
+    url = SourceCollectorService._extract_image_url(item, "https://news.usni.org/")
+    assert url == "https://news.usni.org/wp-content/uploads/2026/12/ship-scaled.jpg"
+
+
+def test_feed_image_is_read_from_atom_content() -> None:
+    entry = _feed_item(
+        "<atom:entry><atom:title>t</atom:title>"
+        "<atom:content type='html'>&lt;img src='https://example.com/photos/frigate.jpg'&gt;</atom:content></atom:entry>"
+    )
+    assert SourceCollectorService._extract_image_url(entry) == "https://example.com/photos/frigate.jpg"
+
+
+def test_feed_html_scan_skips_emoji_and_tiny_images_for_the_real_photo() -> None:
+    # Quwa: WordPress turns emoji into 72x72 images, which used to be taken as the photo.
+    item = _feed_item(
+        "<item><title>t</title><content:encoded><![CDATA["
+        "<img src='https://s.w.org/images/core/emoji/17.0.2/72x72/1f914.png' class='wp-smiley' />"
+        "<img src='https://quwa.org/avatar.jpg' width='48' height='48' />"
+        "<img src='https://quwa.org/wp-content/uploads/2026/12/j-10ce-1024x576.jpg' />"
+        "]]></content:encoded></item>"
+    )
+    url = SourceCollectorService._extract_image_url(item, "https://quwa.org/")
+    assert url == "https://quwa.org/wp-content/uploads/2026/12/j-10ce-1024x576.jpg"
+
+
+def test_media_tags_still_win_over_article_html() -> None:
+    item = _feed_item(
+        "<item xmlns:media='http://search.yahoo.com/mrss/'><title>t</title>"
+        "<media:content url='https://example.com/media/lead.jpg' />"
+        "<content:encoded><![CDATA[<img src='https://example.com/body/second.jpg' />]]></content:encoded></item>"
+    )
+    assert SourceCollectorService._extract_image_url(item) == "https://example.com/media/lead.jpg"
+
+
+def test_size_in_a_url_directory_counts_as_a_tiny_image() -> None:
+    assert SourceCollectorService._usable_image_url("https://cdn.example.com/img/72x72/flag.png") is None
+    assert SourceCollectorService._usable_image_url("https://cdn.example.com/img/1200x675/ship.jpg") is not None

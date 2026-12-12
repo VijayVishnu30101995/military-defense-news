@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_current_user, require_admin
 from app.config import settings
 from app.core.content_filters import is_off_topic_story
+from app.core.geo_tags import in_country, in_region, story_places
 from app.database import get_db
 from app.models.article import Article
 from app.models.article_category import ArticleCategory
@@ -273,10 +274,17 @@ def _matching_ids(db: Session, filters: ArticleFilters) -> list[int]:
                 db.query(ArticleCategory.article_id).filter(ArticleCategory.category_id == filters.category_id)
             )
         )
+    # Country and region are matched below on the places each story names, not in SQL:
+    # the stored ones are the source's, which says nothing about most stories' subject.
+    country_name = region_name = None
     if filters.country_id is not None:
-        query = query.filter(Article.country_id == filters.country_id)
+        country_name = db.query(Country.name).filter(Country.id == filters.country_id).scalar()
+        if country_name is None:
+            return []
     if filters.region_id is not None:
-        query = query.filter(Article.region_id == filters.region_id)
+        region_name = db.query(Region.name).filter(Region.id == filters.region_id).scalar()
+        if region_name is None:
+            return []
     if filters.source_id is not None:
         query = query.filter(Article.source_id == filters.source_id)
     # Stories without a publication date can't be placed in a range, so a date filter
@@ -289,16 +297,32 @@ def _matching_ids(db: Session, filters: ArticleFilters) -> list[int]:
     # Scored rows are already excluded in SQL; only the legacy nulls still need the
     # keyword pass, so just the id and text columns are loaded for the whole result set.
     candidates = query.with_entities(
-        Article.id, Article.title, Article.summary, Article.description, Article.relevance_score
+        Article.id, Article.title, Article.summary, Article.description, Article.relevance_score,
+        Article.country_id, Article.region_id,
     ).order_by(
         Article.published_at.desc().nullslast(), Article.collected_at.desc()
     ).all()
-    return [
-        row.id
+    rows = [
+        row
         for row in candidates
         if row.relevance_score is not None
         or not is_off_topic_story(row.title, row.summary or row.description)
     ]
+    if country_name is None and region_name is None:
+        return [row.id for row in rows]
+
+    country_names = dict(db.query(Country.id, Country.name).all())
+    region_names = dict(db.query(Region.id, Region.name).all())
+    matching = []
+    for row in rows:
+        text = f"{row.title} {row.summary or row.description or ''}"
+        countries, regions = story_places(text, country_names.get(row.country_id), region_names.get(row.region_id))
+        if country_name is not None and not in_country(country_name, countries, text):
+            continue
+        if region_name is not None and not in_region(region_name, regions, text):
+            continue
+        matching.append(row.id)
+    return matching
 
 
 @router.get("/articles")

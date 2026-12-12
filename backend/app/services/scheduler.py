@@ -11,6 +11,7 @@ from app.models.source import Source
 from app.models.source_collection_job import SourceCollectionJob
 from app.services.collection_run import collection_lock
 from app.services.collector import SourceCollectorService
+from app.services.memory import release_memory
 from app.services.retention import run_nightly_cleanup
 from app.services.watchlists import DAILY_DIGEST_HOUR, run_daily_digest, run_watchlist_pass
 
@@ -61,6 +62,7 @@ def run_due_collection_jobs() -> None:
         _run_due_collection_jobs()
     finally:
         collection_lock.release()
+        release_memory()
 
 
 def _run_due_collection_jobs() -> None:
